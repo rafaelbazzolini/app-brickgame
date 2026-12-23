@@ -8,7 +8,8 @@ function save(key, value) {
 }
 
 const savedPrefs = read('brick-prefs', {});
-const prefs = { sound: false, showTimer: true, vibrate: true, quick: true, lock: false, lockSpeed: false, disableSnakeObstacles: false, skin: 0, ...savedPrefs };
+const prefs = { sound: false, showTimer: true, expandDisplay: false, vibrate: true, quick: true, lock: false, lockSpeed: false, disableSnakeObstacles: false, skin: 0, ...savedPrefs };
+const togglePreferences = ['sound','vibrate','quick','lock','lockSpeed','showTimer','expandDisplay','disableSnakeObstacles'];
 const maxSetting = 10;
 for (const key of ['startLevel','startSpeed']) {
   const offset = savedPrefs.zeroBased ? 0 : 1;
@@ -281,18 +282,22 @@ function car(ctx,lane,y) {
   for (const [dx,dy] of roadCar) cell(ctx,x+dx,y+dy,true);
 }
 const digitSegments = ['012345','12','01643','01236','1256','02536','023456','012','0123456','012356'];
+function replaceContents(element, children) {
+  element.textContent = '';
+  children.forEach(child => element.appendChild(child));
+}
 function lcdNumber(id, value) {
   const output = $(id);
   if (output.getAttribute('aria-label') === value) return;
   output.setAttribute('aria-label', value);
-  output.replaceChildren(...[...value].map(char => {
+  replaceContents(output, [...value].map(char => {
     const digit = document.createElement('span');
     digit.className = char === ':' ? 'lcd-colon' : 'lcd-digit';
     digit.setAttribute('aria-hidden', 'true');
     for (const segment of digitSegments[char] ?? '') {
       const bar = document.createElement('i');
       bar.className = 'seg s' + segment;
-      digit.append(bar);
+    digit.appendChild(bar);
     }
     return digit;
   }));
@@ -448,7 +453,8 @@ function setCurrentLevel(value) {
 
 function updatePreferences() {
   save('brick-prefs',prefs);
-  for (const key of ['sound','vibrate','quick','lock','lockSpeed','showTimer','disableSnakeObstacles']) $(key).checked = prefs[key];
+  for (const key of togglePreferences) $(key).checked = prefs[key];
+  document.querySelector('.device').classList.toggle('expanded', prefs.expandDisplay);
   const min = settingMinimum();
   for (const id of ['startLevel','startSpeed','currentLevel']) {
     $(id).options[0].hidden = $(id).options[0].disabled = min === 1;
@@ -471,7 +477,7 @@ function updatePreferences() {
   draw();
 }
 
-for (const key of ['sound','vibrate','quick','lock','lockSpeed','showTimer','disableSnakeObstacles']) {
+for (const key of togglePreferences) {
   $(key).onchange = () => {
     prefs[key] = $(key).checked;
     updatePreferences();
@@ -515,7 +521,7 @@ skins.forEach(([name,color],i)=>{
   button.setAttribute('aria-label',name);
   button.title = name;
   button.onclick = () => { prefs.skin = i; applySkin(); save('brick-prefs',prefs); };
-  $('skins').append(button);
+  $('skins').appendChild(button);
 });
 function showTab(tab) {
   document.querySelectorAll('[data-tab]').forEach(button => {
@@ -524,13 +530,13 @@ function showTab(tab) {
     $(button.dataset.tab+'Panel').hidden = !selected;
   });
   if (tab === 'scores') {
-    $('scoresPanel').replaceChildren(...Object.entries(names).map(([key,name])=>{
+    replaceContents($('scoresPanel'), Object.entries(names).map(([key,name])=>{
       const row = document.createElement('div');
       row.className = 'record';
       row.textContent = name;
       const points = document.createElement('strong');
       points.textContent = records[key] ?? 0;
-      row.append(points);
+      row.appendChild(points);
       return row;
     }));
   }
@@ -591,9 +597,20 @@ document.querySelectorAll('[data-action]').forEach(button=>{
     pressControl(event.pointerId, action);
   };
   button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop;
+  if (!window.PointerEvent) {
+    button.addEventListener('touchstart', event => {
+      event.preventDefault();
+      for (const touch of Array.from(event.changedTouches)) pressControl(touch.identifier, action);
+    });
+    const endTouch = event => {
+      for (const touch of Array.from(event.changedTouches)) releaseControl(touch.identifier);
+    };
+    button.addEventListener('touchend', endTouch);
+    button.addEventListener('touchcancel', endTouch);
+  }
   button.onclick = event => {
     // Pointer presses are handled on pointerdown; keep virtual clicks accessible.
-    if (!event.pointerType && event.detail === 0) perform(action);
+    if (!window.PointerEvent || (!event.pointerType && event.detail === 0)) perform(action);
   };
 });
 document.addEventListener('keydown', event=>{
