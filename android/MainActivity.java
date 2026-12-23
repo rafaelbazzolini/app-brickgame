@@ -152,7 +152,7 @@ public final class MainActivity extends Activity {
     private void checkUpdate() {
         if (checking) return;
         checking = true;
-        Toast.makeText(this, "Verificando atualizações…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Atualizando o jogo…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String result;
             boolean reload = false;
@@ -171,7 +171,7 @@ public final class MainActivity extends Activity {
                     if (!pending.renameTo(cache)) throw new IOException("Could not replace cached update");
                     update = candidate;
                     reload = true;
-                    result = "Jogo atualizado.";
+                    result = "Atualização realizada com sucesso.";
                 }
             } catch (IOException failure) {
                 result = "Não foi possível atualizar. A versão instalada foi mantida.";

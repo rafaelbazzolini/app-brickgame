@@ -629,6 +629,7 @@ function releaseControl(id) {
 function pressControl(id, action) {
   if (heldControls.has(id)) return;
   const activeMode = mode;
+  const pressedPiece = mode === 'stack' && action === 'down' ? piece : null;
   const canRepeat = state === 'playing' && (
     mode === 'stack' ||
     mode === 'road' ||
@@ -642,6 +643,8 @@ function pressControl(id, action) {
       releaseControl(id);
       return;
     }
+    // Keep the button held, but don't carry its fast drop into the next piece.
+    if (pressedPiece && piece !== pressedPiece) return;
     perform(action);
     heldControls.set(id, setTimeout(tick, interval));
   };

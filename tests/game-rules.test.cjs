@@ -181,6 +181,34 @@ test('Pausa, retomada, repetição por tempo e navegação preservam o estado', 
   `);
 });
 
+test('Blocos: segurar para baixo só acelera a peça em que o botão foi pressionado', () => {
+  loadGame()(`
+    let pending;
+    globalThis.setTimeout = callback => { pending = callback; return 1; };
+    globalThis.clearTimeout = () => { pending = null; };
+    function repeatDown() {
+      const callback = pending;
+      pending = null;
+      callback();
+    }
+    $('settings').hidden = true;
+    perform('start');
+    piece = {cells:[[0,0]],x:0,y:18};
+    pressControl('ArrowDown', 'down');
+    assert.equal(piece.y, 19);
+    repeatDown();
+    assert.equal(piece.y, 0);
+    repeatDown();
+    pressControl('ArrowDown', 'down');
+    assert.equal(piece.y, 0);
+    assert.equal(pending, null);
+    releaseControl('ArrowDown');
+    pressControl('ArrowDown', 'down');
+    assert.equal(piece.y, 1);
+    releaseControl('ArrowDown');
+  `);
+});
+
 test('A queda tem o mesmo número de passos a 30, 60 e 120 FPS', () => {
   for (const fps of [30,60,120]) {
     loadGame()(`

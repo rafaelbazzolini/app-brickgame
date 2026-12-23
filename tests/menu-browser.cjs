@@ -27,6 +27,13 @@ function verifyMenu(app) {
       if (!condition) throw new Error(width + '×' + height + ': ' + reason);
     }
     const titles = ['BLOCOS','COBRINHA','CORRIDA','QUEBRA-TIJOLOS','TÊNIS DE MESA'];
+    const title = doc.querySelector('.brand strong').getBoundingClientRect();
+    const edition = doc.querySelector('.brand small').getBoundingClientRect();
+    const options = get('options').getBoundingClientRect();
+    expect(edition.left > title.right && edition.top < title.bottom &&
+      edition.right <= options.left, 'edition fits beside the title without overlapping settings');
+    expect(options.bottom <= doc.querySelector('.frame').getBoundingClientRect().top,
+      'settings does not overlap the display');
     const sound = get('soundState');
     for (const id of ['speed','level']) {
       const reading = get(id).parentElement;
