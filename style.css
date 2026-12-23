@@ -342,3 +342,28 @@ body.plain-background,
   background: #ffdc00;
   box-shadow: none;
 }
+
+/* Leave room for the control labels and case edge on short displays. */
+@media (orientation: portrait) and (max-height: 680px) {
+  .device { padding-bottom: 12px; }
+  .frame { width: 100%; max-width: calc(72vh - 190px); margin: 0 auto; }
+  .controls { margin-top: 20px; }
+  .rotate { width: 60%; }
+  .switches { margin-bottom: 9px; }
+}
+
+/* Equal grid tracks keep the directional buttons and center arrows square. */
+@supports (display: grid) {
+  .pad {
+    --key-size: 39px;
+    --key-size: clamp(29px, 11.5vw, 48px);
+    height: auto;
+    aspect-ratio: auto;
+    grid-template-columns: repeat(3, var(--key-size));
+    grid-template-rows: repeat(3, var(--key-size));
+    justify-content: center;
+    gap: 5px;
+  }
+  .pad button { width: 100%; height: 100%; }
+}
+.pad-center::before { width: 28px; height: 28px; }

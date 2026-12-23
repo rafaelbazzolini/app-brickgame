@@ -503,7 +503,7 @@ function syncSelectors() {
   $('menuVariationRow').hidden = state !== 'ready' || !variants.length;
   const select = $('menuVariation');
   select.textContent = '';
-  select.add(new Option('Classic', ''));
+  select.add(new Option('Clássico', ''));
   variants.forEach(variant => select.add(new Option(variant.name, variant.id)));
   select.value = prefs.gameSettings[mode]?.variation ?? '';
 }
@@ -514,13 +514,13 @@ function updatePreferences() {
   document.body.classList.toggle('plain-background', prefs.plainBackground);
   const config = gameConfig();
   $('speedHelp').textContent = prefs.lockSpeed || !config.progression.speed
-    ? 'Speed stays fixed until you change it.'
+    ? 'A velocidade só muda se você ajustá-la.'
     : mode === 'road'
-      ? 'Speed increases after completing level 10 and returning to level 1.'
-      : 'Speed advances independently as you play.';
+      ? 'A velocidade sobe ao concluir o nível 10 e voltar ao nível 1.'
+      : 'A velocidade aumenta independentemente do nível conforme você joga.';
   $('levelHelp').textContent = prefs.lock || !config.progression.level
-    ? 'Level stays fixed. Change it here while paused.'
-    : 'Level increases as you play. Change it here while paused.';
+    ? 'O nível fica fixo. Você pode alterá-lo aqui durante a pausa.'
+    : 'O nível aumenta conforme você joga. Você também pode alterá-lo aqui durante a pausa.';
   updateSnakeObstacles();
   syncSelectors();
   draw();
@@ -561,9 +561,9 @@ $('menuVariation').onchange = () => {
   updatePreferences();
 };
 const skins = [
-  ['Graphite','#55505d','#33303a'],['Blue','#336595','#203952'],
-  ['Green','#3b6b57','#263c33'],['Burgundy','#883c58','#4a2836'],
-  ['Purple','#6e5089','#3e2b51'],['Bronze','#98613d','#573921'],
+  ['Grafite','#55505d','#33303a'],['Azul','#336595','#203952'],
+  ['Verde','#3b6b57','#263c33'],['Vinho','#883c58','#4a2836'],
+  ['Roxo','#6e5089','#3e2b51'],['Bronze','#98613d','#573921'],
 ];
 function applySkin() {
   const [,top,bottom] = skins[prefs.skin] ?? skins[0];

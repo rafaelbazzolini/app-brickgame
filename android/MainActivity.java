@@ -152,7 +152,7 @@ public final class MainActivity extends Activity {
     private void checkUpdate() {
         if (checking) return;
         checking = true;
-        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Verificando atualizações…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String result;
             boolean reload = false;
@@ -161,7 +161,7 @@ public final class MainActivity extends Activity {
                 WebBundle candidate = WebBundle.readZip(new ByteArrayInputStream(bytes));
                 String current = update == null ? bundledRevision : update.revision();
                 if (candidate.revision().equals(current)) {
-                    result = "Already up to date.";
+                    result = "O jogo já está atualizado.";
                 } else {
                     File pending = new File(getFilesDir(), "brick-web-v1.pending");
                     try (java.io.FileOutputStream output = new java.io.FileOutputStream(pending)) {
@@ -171,10 +171,10 @@ public final class MainActivity extends Activity {
                     if (!pending.renameTo(cache)) throw new IOException("Could not replace cached update");
                     update = candidate;
                     reload = true;
-                    result = "Updated successfully.";
+                    result = "Jogo atualizado.";
                 }
             } catch (IOException failure) {
-                result = "Update unavailable. Your installed game was kept.";
+                result = "Não foi possível atualizar. A versão instalada foi mantida.";
             }
             final boolean refresh = reload;
             final String message = result;

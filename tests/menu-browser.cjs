@@ -28,6 +28,13 @@ function verifyMenu(app) {
     }
     const titles = ['BLOCOS','COBRINHA','CORRIDA','QUEBRA-TIJOLOS','TÊNIS DE MESA'];
     const label = control('left').querySelector('span');
+    for (const action of ['up','left','right','down']) {
+      const key = control(action).getBoundingClientRect();
+      expect(Math.abs(key.width - key.height) < 1, action + ' is circular');
+    }
+    if (width === 360 && height === 640) {
+      expect(doc.querySelector('.device').getBoundingClientRect().bottom <= height, 'case fits above the footer');
+    }
     expect(frame.contentWindow.getComputedStyle(label).userSelect === 'none', 'button text cannot be selected');
     expect(!control('left').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
       'long-press context menu is blocked');
@@ -65,6 +72,7 @@ function verifyMenu(app) {
     expect(get('pauseState').hidden, 'resume');
     expect(get('options').closest('header') && !get('options').closest('.switches'), 'options gear in header');
     get('options').click();
+    expect(get('settings').lang === 'pt-BR' && get('back').textContent === 'Voltar', 'Portuguese settings');
     get('plainBackground').click();
     expect(doc.body.classList.contains('plain-background') && frame.contentWindow.getComputedStyle(doc.body).backgroundColor === 'rgb(0, 0, 0)', 'plain black background');
     get('plainBackground').click();
@@ -75,7 +83,7 @@ function verifyMenu(app) {
   }
 
   (async () => {
-    for (const [w,h] of [[280,480],[320,568],[390,844],[640,360],[1024,768]]) await check(w,h);
+    for (const [w,h] of [[280,480],[320,568],[360,640],[390,844],[640,360],[1024,768]]) await check(w,h);
     document.body.textContent = 'BRICK_BROWSER_PASS';
   })().catch(error => { document.body.textContent = 'BRICK_BROWSER_FAIL ' + error.message; });
 }
@@ -92,7 +100,7 @@ try {
   if (chromeRun.status !== 0 || result?.[0] !== 'BRICK_BROWSER_PASS') {
     throw new Error(chromeRun.error?.message || result?.[0] || chromeRun.stderr);
   }
-  console.log('Five games passed menu, preview, pause, resume and width checks at five viewport sizes.');
+  console.log('Five games passed menu, preview, pause, resume and geometry checks at six viewport sizes.');
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
