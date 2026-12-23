@@ -36,4 +36,6 @@ export APK_STORE_PASSWORD="${APK_STORE_PASSWORD:-android}"
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "${APK_KEY_ALIAS:-androiddebugkey}" \
   --ks-pass env:APK_STORE_PASSWORD --out dist/brick-pocket.apk "$work/aligned.apk"
 "$tools/apksigner" verify --min-sdk-version 23 dist/brick-pocket.apk
-"$tools/aapt2" dump badging dist/brick-pocket.apk | grep '^sdkVersion:'
+minimum_sdk="$(apkanalyzer manifest min-sdk dist/brick-pocket.apk)"
+test "$minimum_sdk" = 23
+echo "Verified minimum SDK: $minimum_sdk"
