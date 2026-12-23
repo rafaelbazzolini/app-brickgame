@@ -32,6 +32,26 @@ function verifyMenu(app) {
       const key = control(action).getBoundingClientRect();
       expect(Math.abs(key.width - key.height) < 1, action + ' is circular');
     }
+    const rotate = control('rotate').getBoundingClientRect();
+    expect(Math.abs(rotate.width - rotate.height) < 1, 'large action button is circular');
+    const switches = ['start','reset','sound'].map(control);
+    const top = switches[0].getBoundingClientRect().top;
+    for (const button of switches) {
+      const style = frame.contentWindow.getComputedStyle(button,'::before');
+      expect(Math.abs(button.getBoundingClientRect().top - top) < 1 &&
+        style.position === 'absolute' && style.top === '0px', 'small buttons are top-aligned');
+    }
+    if (width === 360) {
+      for (const sheet of doc.styleSheets) for (const rule of Array.from(sheet.cssRules)) {
+        if (rule.conditionText === 'not (aspect-ratio: 1)') {
+          for (const fallback of Array.from(rule.cssRules)) {
+            if (fallback.selectorText === '.rotate') sheet.insertRule(fallback.cssText, sheet.cssRules.length);
+          }
+        }
+      }
+      const legacyRotate = control('rotate').getBoundingClientRect();
+      expect(legacyRotate.width === 78 && legacyRotate.height === 78, 'Xperia fallback uses a 78px circle');
+    }
     if (width === 360 && height === 640) {
       expect(doc.querySelector('.device').getBoundingClientRect().bottom <= height, 'case fits above the footer');
     }
