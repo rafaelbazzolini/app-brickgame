@@ -1,0 +1,655 @@
+const $ = (id) => document.getElementById(id);
+function read(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+const savedPrefs = read('brick-prefs', {});
+const prefs = { sound: false, showTimer: true, vibrate: true, quick: true, lock: false, lockSpeed: false, disableSnakeObstacles: false, skin: 0, ...savedPrefs };
+const maxSetting = 10;
+for (const key of ['startLevel','startSpeed']) {
+  const offset = savedPrefs.zeroBased ? 0 : 1;
+  prefs[key] = Math.max(0, Math.min(maxSetting, (Number(savedPrefs[key]) || 0) - offset));
+}
+prefs.zeroBased = true;
+const records = read('brick-records', {});
+const shapes = [
+  [[0,0],[1,0],[2,0],[3,0]], [[0,0],[1,0],[0,1],[1,1]],
+  [[0,0],[1,0],[2,0],[1,1]], [[0,0],[1,0],[2,0],[0,1]],
+  [[0,0],[1,0],[2,0],[2,1]], [[0,0],[1,0],[1,1],[2,1]],
+  [[1,0],[2,0],[0,1],[1,1]],
+];
+const names = { stack: 'Blocos', snake: 'Cobrinha', road: 'Corrida', breaker: 'Quebra-tijolos', duel: 'Tênis de mesa' };
+const vectors = { up: [0,-1], down: [0,1], left: [-1,0], right: [1,0] };
+const roadCar = [[0,0],[-1,1],[0,1],[1,1],[0,2],[-1,3],[1,3]];
+const roadPlayerRow = 16;
+const roadStageDuration = 12000;
+const roadStagePoints = 80;
+let mode = 'stack', state, score, level, progress, elapsed, debt;
+let speed, stage;
+let grid, piece, upcoming, snake, heading, queued, food, obstacles, lane, cars, distance;
+let paddle, opponent, ball, bricks, lives, playerLives, opponentLives, roundPoints, roadBoost;
+let audio;
+
+async function beep(frequency) {
+  if (!prefs.sound) return;
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  audio ??= new Audio();
+  if (audio.state !== 'running') await audio.resume();
+  if (!prefs.sound) return;
+  const oscillator = audio.createOscillator();
+  const gain = audio.createGain();
+  oscillator.type = 'triangle';
+  oscillator.frequency.value = frequency;
+  gain.gain.setValueAtTime(0.18, audio.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.08);
+  oscillator.connect(gain);
+  gain.connect(audio.destination);
+  oscillator.start();
+  oscillator.stop(audio.currentTime + 0.09);
+}
+function feedback(frequency = 300) {
+  beep(frequency).catch(() => {});
+  if (prefs.vibrate) navigator.vibrate?.(14);
+}
+function reset() {
+  state = 'ready';
+  score = progress = elapsed = debt = 0;
+  level = Math.max(settingMinimum(), prefs.startLevel);
+  speed = Math.max(settingMinimum(), prefs.startSpeed);
+  stage = level - settingMinimum();
+  grid = Array.from({length:20}, () => Array(10).fill(0));
+  upcoming = randomShape();
+  spawn();
+  snake = [[4,10],[4,11],[4,12]];
+  heading = queued = vectors.up;
+  food = undefined;
+  obstacles = [];
+  updateSnakeObstacles();
+  placeFood();
+  lane = 0;
+  cars = [{lane: 1, y: 0}, {lane: 1, y: 9}];
+  distance = 0;
+  roadBoost = 0;
+  lives = 5;
+  playerLives = opponentLives = 4;
+  roundPoints = 0;
+  bricks = Array.from({length:32}, (_,i) => [i%8+1, Math.floor(i/8)+2]);
+  resetBall();
+  draw();
+}
+function rotateCells(cells) {
+  const maxY = Math.max(...cells.map(([,y]) => y));
+  return cells.map(([x,y]) => [maxY-y,x]);
+}
+function randomShape() {
+  const index = Math.floor(Math.random() * shapes.length);
+  const rotationCount = [2,1,4,4,4,2,2][index];
+  let cells = shapes[index];
+  for (let turns = Math.floor(Math.random() * rotationCount); turns > 0; turns--) {
+    cells = rotateCells(cells);
+  }
+  return cells;
+}
+function spawn() {
+  piece = { cells: upcoming, x: 3, y: 0 };
+  upcoming = randomShape();
+}
+function fits(cells, x, y) {
+  return cells.every(([dx,dy]) => x+dx >= 0 && x+dx < 10 && y+dy >= 0 && y+dy < 20 && !grid[y+dy][x+dx]);
+}
+function settingMinimum() { return mode === 'road' ? 1 : 0; }
+function earn(points) {
+  const levelFactor = level - settingMinimum() + 1;
+  const speedFactor = mode === 'duel' ? 1 : speed - settingMinimum() + 1;
+  const scored = mode === 'snake' ? points : points * levelFactor * speedFactor;
+  addScore(scored);
+  if (mode === 'duel') {
+    roundPoints += scored;
+    return;
+  }
+  const threshold = {stack: 200, snake: 25, breaker: 80}[mode];
+  progress += points;
+  while (progress >= threshold) {
+    progress -= threshold;
+    advanceStage();
+  }
+}
+function advanceStage() {
+  if (mode === 'road') {
+    if (prefs.lock) return;
+    if (level < maxSetting) level++;
+    else {
+      level = 1;
+      if (!prefs.lockSpeed) speed = Math.min(maxSetting, speed + 1);
+    }
+    return;
+  }
+  stage++;
+  if (!prefs.lock) {
+    level = Math.min(maxSetting, level + 1);
+    updateSnakeObstacles();
+  }
+  if (!prefs.lockSpeed && stage > 1) speed = Math.min(maxSetting, speed + 1);
+}
+function addScore(points) {
+  score += points;
+  if (score > (records[mode] ?? 0)) {
+    records[mode] = score;
+    save('brick-records', records);
+  }
+}
+function winDuelRound() {
+  addScore(Math.round(roundPoints * 0.20));
+  roundPoints = 0;
+  advanceStage();
+  playerLives = opponentLives = 4;
+  resetBall();
+  feedback(660);
+}
+function finish(won = false) {
+  state = won ? 'won' : 'over';
+  feedback(won ? 660 : 130);
+}
+function drop(quick = false) {
+  if (quick) while (fits(piece.cells, piece.x, piece.y+1)) piece.y++;
+  if (!quick && fits(piece.cells, piece.x, piece.y+1)) { piece.y++; return; }
+  for (const [x,y] of piece.cells) grid[piece.y+y][piece.x+x] = 1;
+  grid = grid.filter(row => !row.every(Boolean));
+  const cleared = 20 - grid.length;
+  for (let i = 0; i < cleared; i++) grid.unshift(Array(10).fill(0));
+  earn([0,40,100,180,300][cleared]);
+  if (cleared) feedback(520);
+  spawn();
+  if (!fits(piece.cells, piece.x, piece.y)) finish();
+}
+function occupies(cells, x, y) {
+  return cells.some(([cx,cy]) => cx === x && cy === y);
+}
+function updateSnakeObstacles() {
+  if (mode !== 'snake') return;
+  if (level === 0 || prefs.disableSnakeObstacles) obstacles = [];
+  else if (!obstacles.length) {
+    obstacles = [[2,4],[3,4],[4,4],[4,15],[5,15],[6,15]]
+      .filter(([x,y]) => !occupies(snake,x,y) && !(food?.[0] === x && food?.[1] === y));
+  }
+}
+function placeFood() {
+  const vacant = [];
+  for (let y = 0; y < 20; y++) {
+    for (let x = 0; x < 10; x++) {
+      if (!occupies(snake,x,y) && !occupies(obstacles,x,y)) vacant.push([x,y]);
+    }
+  }
+  food = vacant[Math.floor(Math.random() * vacant.length)];
+  if (!food) finish(true);
+}
+function moveSnake() {
+  heading = queued;
+  const x = snake[0][0] + heading[0], y = snake[0][1] + heading[1];
+  const eating = x === food[0] && y === food[1];
+  const body = eating ? snake : snake.slice(0,-1);
+  if (x < 0 || x >= 10 || y < 0 || y >= 20 || occupies(body,x,y) || occupies(obstacles,x,y)) {
+    finish();
+    return;
+  }
+  snake.unshift([x,y]);
+  if (eating) { earn(5); feedback(480); placeFood(); }
+  else snake.pop();
+}
+function roadCollision() {
+  if (!cars.some(car => car.lane === lane && Math.abs(car.y - roadPlayerRow) <= 2)) return;
+  if (--lives === 0) finish();
+  else {
+    cars = cars.filter(car => car.y < 10);
+    lane = 0;
+    feedback(175);
+  }
+}
+function moveRoad() {
+  cars.forEach(car => car.y++);
+  roadCollision();
+  if (state !== 'playing') return;
+  cars = cars.filter(car => car.y < 20);
+  distance++;
+  if (distance % 9 === 0) cars.push({lane: Math.floor(Math.random()*2), y: -3});
+  roadBoost -= Math.sign(roadBoost);
+}
+
+function resetBall() {
+  paddle = opponent = 3;
+  ball = {x: 4, y: playerPaddleRow() - 1, dx: 1, dy: -1, ticks: 0, served: false};
+}
+function paddleWidth() { return mode === 'duel' ? 4 : 3; }
+function playerPaddleRow() { return mode === 'duel' ? 18 : 19; }
+function moveBall() {
+  if (!ball.served) return;
+  ball.ticks++;
+  if (mode === 'duel' && ball.y < 12 && ball.ticks % 3 === 0) {
+    opponent = Math.max(0, Math.min(10 - paddleWidth(), opponent + Math.sign(ball.x - opponent - 1.5)));
+  }
+  if (ball.x + ball.dx < 0 || ball.x + ball.dx > 9) ball.dx *= -1;
+  const x = ball.x + ball.dx;
+  const y = ball.y + ball.dy;
+  const hit = bricks.findIndex(([bx,by]) => bx === x && by === y);
+  if (mode === 'breaker' && hit !== -1) {
+    bricks.splice(hit,1);
+    earn(10);
+    if (!bricks.length) { finish(true); return; }
+    ball.dy *= -1;
+  } else if (ball.dy > 0 && y === playerPaddleRow() && x >= paddle && x < paddle+paddleWidth()) {
+    ball.dx = x === paddle ? -1 : x === paddle+paddleWidth()-1 ? 1 : ball.dx;
+    ball.dy = -1;
+    if (mode === 'duel') earn(10);
+  } else if (mode === 'duel' && ball.dy < 0 && y === 1 && x >= opponent && x < opponent+paddleWidth()) {
+    ball.dy = 1;
+  } else if (mode === 'breaker' && y < 0) {
+    ball.dy = 1;
+  } else if (y < 0 || y >= 20) {
+    if (mode === 'breaker') {
+      if (--lives === 0) { finish(); return; }
+    } else if (y < 0) {
+      if (opponentLives === 0) { winDuelRound(); return; }
+      opponentLives--;
+    } else {
+      if (playerLives === 0) { finish(); return; }
+      playerLives--;
+    }
+    resetBall();
+  } else {
+    ball.x = x;
+    ball.y = y;
+  }
+}
+
+const board = $('board').getContext('2d'), next = $('next').getContext('2d');
+const lifeDisplay = $('lifeDisplay').getContext('2d');
+function cell(ctx,x,y,on) {
+  ctx.fillStyle = on ? '#242e26' : '#a7b09f';
+  ctx.fillRect(x*20+1,y*20+1,18,18);
+  ctx.fillStyle = '#b9c0af';
+  ctx.fillRect(x*20+3,y*20+3,14,14);
+  ctx.fillStyle = on ? '#242e26' : '#a7b09f';
+  ctx.fillRect(x*20+5,y*20+5,10,10);
+}
+function car(ctx,lane,y) {
+  const x = lane*3+3;
+  for (const [dx,dy] of roadCar) cell(ctx,x+dx,y+dy,true);
+}
+const digitSegments = ['012345','12','01643','01236','1256','02536','023456','012','0123456','012356'];
+function lcdNumber(id, value) {
+  const output = $(id);
+  if (output.getAttribute('aria-label') === value) return;
+  output.setAttribute('aria-label', value);
+  output.replaceChildren(...[...value].map(char => {
+    const digit = document.createElement('span');
+    digit.className = char === ':' ? 'lcd-colon' : 'lcd-digit';
+    digit.setAttribute('aria-hidden', 'true');
+    for (const segment of digitSegments[char] ?? '') {
+      const bar = document.createElement('i');
+      bar.className = 'seg s' + segment;
+      digit.append(bar);
+    }
+    return digit;
+  }));
+}
+function draw() {
+  board.clearRect(0,0,200,400);
+  for (let y=0;y<20;y++) for (let x=0;x<10;x++) cell(board,x,y,mode==='stack' && grid[y][x]);
+  if (mode === 'stack') {
+    piece.cells.forEach(([x,y]) => cell(board,piece.x+x,piece.y+y,true));
+    next.clearRect(0,0,80,80);
+    const width = Math.max(...upcoming.map(([x]) => x)) + 1;
+    const height = Math.max(...upcoming.map(([,y]) => y)) + 1;
+    const offsetX = Math.round((4 - width) / 2);
+    const offsetY = Math.round((4 - height) / 2);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      cell(next, x, y, upcoming.some(([dx,dy]) => dx + offsetX === x && dy + offsetY === y));
+    }
+  } else if (mode === 'snake') {
+    obstacles.forEach(([x,y]) => cell(board,x,y,true));
+    snake.forEach(([x,y]) => cell(board,x,y,true));
+    if (food) cell(board,...food,true);
+  } else if (mode === 'road') {
+    for (let y=0;y<20;y++) {
+      if ((y - distance%5 + 6) % 5 < 3) {
+        cell(board,0,y,true);
+        cell(board,9,y,true);
+      }
+    }
+    cars.forEach(obstacle => car(board,obstacle.lane,obstacle.y));
+    car(board,lane,roadPlayerRow);
+  } else {
+    if (mode === 'duel') {
+      for (let x = 0; x < 10; x++) cell(board,x,9+x%2,true);
+    }
+    for (let dx=0;dx<paddleWidth();dx++) {
+      cell(board,paddle+dx,playerPaddleRow(),true);
+      if (mode === 'duel') cell(board,opponent+dx,1,true);
+    }
+    if (mode === 'breaker') bricks.forEach(([x,y]) => cell(board,x,y,true));
+    cell(board,ball.served ? ball.x : paddle+1,ball.y,true);
+  }
+  $('console').classList.toggle('racing', mode === 'road');
+  $('lifeGrid').hidden = mode === 'stack';
+  if (!$('lifeGrid').hidden) {
+    const topLives = mode === 'duel' ? opponentLives : mode === 'snake' ? 0 : Math.max(0,lives-1);
+    const bottomLives = mode === 'duel' ? playerLives : 0;
+    $('lifeDisplay').setAttribute('aria-hidden', String(mode === 'snake'));
+    $('lifeDisplay').setAttribute('aria-label', mode === 'duel'
+      ? `Lives remaining: CPU ${opponentLives + 1}, player ${playerLives + 1}`
+      : `Lives remaining: ${lives}`);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        cell(lifeDisplay, x, y, (y === 0 && x < topLives) || (y === 3 && x < bottomLives));
+      }
+    }
+  }
+  $('preview').hidden = mode !== 'stack';
+  const displayedScore = mode === 'road' ? score % 1000000 : score;
+  lcdNumber('score', String(displayedScore).padStart(6,'0'));
+  lcdNumber('level', String(level).padStart(2,'0'));
+  lcdNumber('speed', String(speed).padStart(2,'0'));
+  $('speedLocked').hidden = !prefs.lockSpeed;
+  $('locked').hidden = !prefs.lock;
+  $('soundState').hidden = !prefs.sound;
+  $('time').hidden = !prefs.showTimer;
+  $('pauseState').hidden = state !== 'paused';
+  const seconds = Math.floor(elapsed/1000);
+  lcdNumber('time', [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':'));
+  const selecting = ['ready','over','won'].includes(state);
+  const title = names[mode].toUpperCase();
+  const gameNumber = String(Object.keys(names).indexOf(mode) + 1).padStart(2,'0');
+  $('gameSelection').hidden = state !== 'ready';
+  if (state === 'ready') {
+    $('gameNumber').textContent = gameNumber;
+    $('gameTitle').textContent = title;
+  }
+  $('overlay').textContent = {
+    over: 'GAME OVER\n' + title, won: 'YOU WIN!\n' + title,
+  }[state] ?? '';
+  const action = selecting ? 'SELECT GAME' : {stack:'ROTATE',snake:'TURN',road:'ACCELERATE',breaker:'LAUNCH',duel:'SERVE'}[mode];
+  document.querySelector('.rotate').setAttribute('aria-label', action);
+  document.querySelector('[data-action="start"]').setAttribute(
+    'aria-label', state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Start',
+  );
+  document.querySelector('[data-action="sound"]').setAttribute('aria-pressed', prefs.sound);
+}
+function perform(action) {
+  const selecting = ['ready','over','won'].includes(state);
+  if (selecting && (action === 'rotate' || action === 'down')) {
+    const modes = Object.keys(names);
+    mode = modes[(modes.indexOf(mode) + 1) % modes.length];
+    reset();
+    return;
+  }
+  if (state === 'ready' && (action === 'left' || action === 'right')) {
+    const min = settingMinimum();
+    if (action === 'right') prefs.startLevel = level === maxSetting ? min : level + 1;
+    else speed = prefs.startSpeed = speed === maxSetting ? min : speed + 1;
+    updatePreferences();
+    return;
+  }
+  if (action === 'sound') {
+    prefs.sound = !prefs.sound;
+    updatePreferences();
+    if (prefs.sound) feedback();
+  } else if (action === 'reset') reset();
+  else if (action === 'start') {
+    if (state === 'over' || state === 'won') reset();
+    state = state === 'playing' ? 'paused' : 'playing';
+    feedback();
+  } else if (state === 'playing') {
+    if (mode === 'stack') {
+      if (action === 'rotate' && piece.cells !== shapes[1]) {
+        const cells = rotateCells(piece.cells);
+        const offset = [0,-1,1,-2,2].find(dx=>fits(cells,piece.x+dx,piece.y));
+        if (offset !== undefined) {
+          piece.cells = cells;
+          piece.x += offset;
+          beep(380).catch(() => {});
+        }
+      } else if (action === 'down' || action === 'up') drop(action === 'up' && prefs.quick);
+      else if (action === 'left' || action === 'right') {
+        const x = piece.x + vectors[action][0];
+        if (fits(piece.cells,x,piece.y)) piece.x = x;
+      }
+    } else if (mode === 'snake') {
+      const direction = action === 'rotate' ? [heading[1],-heading[0]] : vectors[action];
+      if (direction && direction[0]*heading[0]+direction[1]*heading[1] !== -1) queued = direction;
+    } else if (mode === 'road') {
+      if (action === 'left' || action === 'right') {
+        lane = Math.max(0,Math.min(1,lane+vectors[action][0]));
+        roadCollision();
+      } else if (action === 'up' || action === 'rotate') roadBoost = 4;
+      else if (action === 'down') roadBoost = -4;
+    } else if (action === 'left' || action === 'right') {
+      paddle = Math.max(0,Math.min(10-paddleWidth(),paddle+vectors[action][0]));
+    } else if (action === 'rotate' && !ball.served) {
+      ball.x = paddle+1;
+      ball.served = true;
+    }
+  }
+  draw();
+}
+
+function setCurrentLevel(value) {
+  value = Math.max(settingMinimum(), value);
+  if (level === value) return;
+  level = value;
+  updateSnakeObstacles();
+  progress = 0;
+  debt = 0;
+}
+
+function updatePreferences() {
+  save('brick-prefs',prefs);
+  for (const key of ['sound','vibrate','quick','lock','lockSpeed','showTimer','disableSnakeObstacles']) $(key).checked = prefs[key];
+  const min = settingMinimum();
+  for (const id of ['startLevel','startSpeed','currentLevel']) {
+    $(id).options[0].hidden = $(id).options[0].disabled = min === 1;
+  }
+  $('startLevel').value = Math.max(min, prefs.startLevel);
+  $('startSpeed').value = Math.max(min, prefs.startSpeed);
+  $('speedHelp').textContent = prefs.lockSpeed
+    ? 'Speed stays fixed until you change it.'
+    : mode === 'road'
+      ? 'Speed increases after completing level 10 and returning to level 1.'
+      : 'Speed increases as you play, even if the level is locked.';
+  $('levelHelp').textContent = prefs.lock
+    ? 'Level stays fixed. Change it here while paused.'
+    : 'Level increases as you play. Change it here while paused.';
+  if (state === 'ready') {
+    level = Math.max(min, prefs.startLevel);
+    stage = level - min;
+  }
+  updateSnakeObstacles();
+  draw();
+}
+
+for (const key of ['sound','vibrate','quick','lock','lockSpeed','showTimer','disableSnakeObstacles']) {
+  $(key).onchange = () => {
+    prefs[key] = $(key).checked;
+    updatePreferences();
+    if (key === 'sound' && prefs.sound) feedback();
+  };
+}
+for (let n=0;n<=maxSetting;n++) {
+  $('startLevel').add(new Option(n,n));
+  $('startSpeed').add(new Option(n,n));
+  $('currentLevel').add(new Option(n,n));
+}
+$('startSpeed').onchange = () => {
+  prefs.startSpeed = Math.max(settingMinimum(), Number($('startSpeed').value));
+  speed = prefs.startSpeed;
+  debt = 0;
+  updatePreferences();
+};
+$('startLevel').onchange = () => {
+  prefs.startLevel = Math.max(settingMinimum(), Number($('startLevel').value));
+  updatePreferences();
+};
+$('currentLevel').onchange = () => {
+  if (state !== 'paused') return;
+  setCurrentLevel(Number($('currentLevel').value));
+  draw();
+};
+const skins = [
+  ['Graphite','#55505d','#33303a'],['Blue','#336595','#203952'],
+  ['Green','#3b6b57','#263c33'],['Burgundy','#883c58','#4a2836'],
+  ['Purple','#6e5089','#3e2b51'],['Bronze','#98613d','#573921'],
+];
+function applySkin() {
+  const [,top,bottom] = skins[prefs.skin] ?? skins[0];
+  document.querySelector('.device').style.setProperty('--shell',top);
+  document.querySelector('.device').style.setProperty('--edge',bottom);
+  [...$('skins').children].forEach((button,i)=>button.setAttribute('aria-pressed',i===prefs.skin));
+}
+skins.forEach(([name,color],i)=>{
+  const button = document.createElement('button');
+  button.style.background = color;
+  button.setAttribute('aria-label',name);
+  button.title = name;
+  button.onclick = () => { prefs.skin = i; applySkin(); save('brick-prefs',prefs); };
+  $('skins').append(button);
+});
+function showTab(tab) {
+  document.querySelectorAll('[data-tab]').forEach(button => {
+    const selected = button.dataset.tab === tab;
+    button.setAttribute('aria-pressed', selected);
+    $(button.dataset.tab+'Panel').hidden = !selected;
+  });
+  if (tab === 'scores') {
+    $('scoresPanel').replaceChildren(...Object.entries(names).map(([key,name])=>{
+      const row = document.createElement('div');
+      row.className = 'record';
+      row.textContent = name;
+      const points = document.createElement('strong');
+      points.textContent = records[key] ?? 0;
+      row.append(points);
+      return row;
+    }));
+  }
+}
+$('options').onclick = () => {
+  if (state === 'playing') state = 'paused';
+  $('currentLevelRow').hidden = state !== 'paused';
+  $('currentLevel').value = level;
+  updatePreferences();
+  $('console').hidden = true;
+  $('settings').hidden = false;
+  showTab('options');
+  $('back').focus();
+};
+$('back').onclick = () => {
+  $('settings').hidden = true;
+  $('console').hidden = false;
+  $('options').focus();
+};
+document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>showTab(button.dataset.tab));
+const repeatableActions = ['up','down','left','right','rotate'];
+const heldControls = new Map();
+function releaseControl(id) {
+  clearTimeout(heldControls.get(id));
+  heldControls.delete(id);
+}
+function pressControl(id, action) {
+  if (heldControls.has(id)) return;
+  const activeMode = mode;
+  const canRepeat = state === 'playing' && (
+    mode === 'stack' ||
+    mode === 'road' ||
+    (['breaker','duel'].includes(mode) && ['left','right'].includes(action))
+  );
+  perform(action);
+  if (!canRepeat) return;
+  const interval = action === 'rotate' && mode === 'stack' ? 105 : 65;
+  const tick = () => {
+    if (state !== 'playing' || mode !== activeMode || !$('settings').hidden) {
+      releaseControl(id);
+      return;
+    }
+    perform(action);
+    heldControls.set(id, setTimeout(tick, interval));
+  };
+  heldControls.set(id, setTimeout(tick, 180));
+}
+document.querySelectorAll('[data-action]').forEach(button=>{
+  const action = button.dataset.action;
+  if (!repeatableActions.includes(action)) {
+    button.onclick = () => perform(action);
+    return;
+  }
+  const stop = event => releaseControl(event.pointerId);
+  button.onpointerdown = event => {
+    if (event.button !== 0) return;
+    button.setPointerCapture(event.pointerId);
+    pressControl(event.pointerId, action);
+  };
+  button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop;
+  button.onclick = event => {
+    // Pointer presses are handled on pointerdown; keep virtual clicks accessible.
+    if (!event.pointerType && event.detail === 0) perform(action);
+  };
+});
+document.addEventListener('keydown', event=>{
+  if (!$('settings').hidden) {
+    if (event.key === 'Escape') $('back').click();
+    return;
+  }
+  if (event.target.closest('select,input') && event.key !== 'Enter') return;
+  const action = {ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',' ':'rotate',Enter:'start',Escape:'start'}[event.key];
+  if (!action || (event.key === 'Escape' && state !== 'playing')) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (repeatableActions.includes(action)) pressControl(event.key, action);
+  else perform(action);
+});
+document.addEventListener('keyup', event => releaseControl(event.key));
+window.addEventListener('blur', () => heldControls.forEach((_,id) => releaseControl(id)));
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden) return;
+  heldControls.forEach((_,id) => releaseControl(id));
+  if (state === 'playing') { state = 'paused'; draw(); }
+});
+let last = performance.now();
+function animate(now) {
+  if (state === 'playing') {
+    const delta = Math.min(100,now-last);
+    elapsed += delta;
+    debt += delta;
+    const interval = {
+      stack: 780,
+      snake: 400,
+      road: roadBoost > 0 ? 195 : roadBoost < 0 ? 470 : 310,
+      breaker: 190,
+      duel: 210,
+    }[mode] / (1 + (speed - settingMinimum()) * 0.28);
+    if (debt >= interval) {
+      debt -= interval;
+      if (mode === 'stack') drop();
+      else if (mode === 'snake') moveSnake();
+      else if (mode === 'road') moveRoad();
+      else moveBall();
+    }
+    if (mode === 'road' && state === 'playing') {
+      progress += delta;
+      if (progress >= roadStageDuration) {
+        progress -= roadStageDuration;
+        addScore(roadStagePoints * level * speed);
+        advanceStage();
+      }
+    }
+    draw();
+  }
+  last = now;
+  requestAnimationFrame(animate);
+}
+reset();
+applySkin();
+updatePreferences();
+requestAnimationFrame(animate);
