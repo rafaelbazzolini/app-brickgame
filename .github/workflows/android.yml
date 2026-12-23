@@ -21,7 +21,24 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0'
-      - run: bash android/build.sh
+      - if: startsWith(github.ref, 'refs/tags/')
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+        run: |
+          test -n "$APK_KEYSTORE_BASE64"
+          umask 077
+          printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/brick-pocket.p12"
+      - env:
+          APK_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test -n "$APK_STORE_PASSWORD"
+            export APK_KEYSTORE="$RUNNER_TEMP/brick-pocket.p12"
+            export APK_KEY_ALIAS=brick-pocket
+          else
+            unset APK_STORE_PASSWORD
+          fi
+          bash android/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: brick-pocket-android
