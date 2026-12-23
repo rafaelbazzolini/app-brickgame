@@ -28,6 +28,16 @@ function verifyMenu(app) {
     }
     const titles = ['BLOCOS','COBRINHA','CORRIDA','QUEBRA-TIJOLOS','TÊNIS DE MESA'];
     const sound = get('soundState');
+    for (const id of ['speed','level']) {
+      const reading = get(id).parentElement;
+      const items = Array.from(reading.children).filter(item => !item.hidden);
+      expect(Math.abs(items[items.length - 1].getBoundingClientRect().right -
+        reading.getBoundingClientRect().right) < 1, id + ' is right-aligned');
+    }
+    for (const id of ['score','highScore']) {
+      const [first, second] = get(id).children;
+      expect(second.getBoundingClientRect().left > first.getBoundingClientRect().right, id + ' digit spacing');
+    }
     const dividerTop = sound.parentElement.getBoundingClientRect().top;
     const initialSound = sound.getAttribute('aria-hidden');
     control('sound').click();
@@ -99,6 +109,8 @@ function verifyMenu(app) {
     expect(get('pauseState').hidden, 'resume');
     expect(get('options').closest('header') && !get('options').closest('.switches'), 'options gear in header');
     get('options').click();
+    const [backButton, optionsTab] = doc.querySelectorAll('#settings nav button');
+    expect(optionsTab.getBoundingClientRect().left > backButton.getBoundingClientRect().right, 'spacing between settings tabs');
     expect(get('settings').lang === 'pt-BR' && get('back').textContent === 'Voltar', 'Portuguese settings');
     get('plainBackground').click();
     expect(doc.body.classList.contains('plain-background') && frame.contentWindow.getComputedStyle(doc.body).backgroundColor === 'rgb(0, 0, 0)', 'plain black background');
