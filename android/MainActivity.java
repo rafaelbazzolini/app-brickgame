@@ -52,7 +52,9 @@ public final class MainActivity extends Activity {
         game = new WebView(this);
         game.getSettings().setJavaScriptEnabled(true);
         game.getSettings().setDomStorageEnabled(true);
-        game.setOnLongClickListener(view -> true);
+        // Let the game handle held buttons without Android's long-press feedback.
+        game.setLongClickable(false);
+        game.setHapticFeedbackEnabled(false);
         game.addJavascriptInterface(new UpdateButton(), "BrickUpdates");
         boolean migrate = !getPreferences(MODE_PRIVATE).getBoolean("storageMigrated", false);
         game.getSettings().setAllowFileAccess(migrate);
