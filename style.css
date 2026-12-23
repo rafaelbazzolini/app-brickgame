@@ -233,6 +233,7 @@ aside{display:flex;flex-direction:column;justify-content:space-between;gap:5px;f
   display: block;
   font: 700 18px/1 Arial, sans-serif;
 }
+#soundState[aria-hidden="true"] { visibility: hidden; }
 
 /* Android 8 WebView has Grid but not aspect-ratio, clamp(), or inset. */
 @supports not (aspect-ratio: 1) {

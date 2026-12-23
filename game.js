@@ -400,7 +400,7 @@ function draw() {
   lcdNumber('speed', String(speed).padStart(2,'0'));
   $('speedLocked').hidden = !prefs.lockSpeed;
   $('locked').hidden = !prefs.lock;
-  $('soundState').hidden = !prefs.sound;
+  $('soundState').setAttribute('aria-hidden', String(!prefs.sound));
   $('time').hidden = !prefs.showTimer;
   $('pauseState').hidden = state !== 'paused';
   if (prefs.showTimer) drawTimer();

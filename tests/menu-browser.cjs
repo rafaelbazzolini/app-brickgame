@@ -27,6 +27,13 @@ function verifyMenu(app) {
       if (!condition) throw new Error(width + '×' + height + ': ' + reason);
     }
     const titles = ['BLOCOS','COBRINHA','CORRIDA','QUEBRA-TIJOLOS','TÊNIS DE MESA'];
+    const sound = get('soundState');
+    const dividerTop = sound.parentElement.getBoundingClientRect().top;
+    const initialSound = sound.getAttribute('aria-hidden');
+    control('sound').click();
+    expect(sound.getAttribute('aria-hidden') !== initialSound, 'sound icon changes visibility');
+    expect(sound.parentElement.getBoundingClientRect().top === dividerTop, 'sound does not move the LCD divider');
+    control('sound').click();
     const label = control('left').querySelector('span');
     for (const action of ['up','left','right','down']) {
       const key = control(action).getBoundingClientRect();
