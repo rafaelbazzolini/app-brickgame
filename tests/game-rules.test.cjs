@@ -110,15 +110,47 @@ test('Blocos: curva exata, área de spawn segura e estratégia opcional de 20 li
 test('Cobrinha: 100 por alimento, progressão independente, obstáculos e colisão', () => {
   loadGame()(`
     mode = 'snake'; reset();
+    const initialLength = snake.length;
     food = [4,9]; moveSnake();
     assert.equal(score,100);
-    food = [0,0];
-    for (let i = 0; i < 4; i++) earn('food');
-    assert.equal(level,2); assert.equal(speed,1); assert.equal(obstacles.length,6);
-    for (let i = 0; i < 5; i++) earn('food');
-    assert.equal(level,3); assert.equal(speed,2);
+    assert.equal(snake.length, initialLength + 1);
+    assert.ok(occupies(snakeReachableCells(obstacles), ...food));
+    assert.ok(!occupies(snake, ...food));
+    for (let i = 2; i <= 180; i++) {
+      earn('food');
+      assert.equal(level, Math.min(10, 1 + Math.floor(i / 20)));
+      assert.equal(speed, Math.min(10, 1 + Math.floor(i / 10)));
+      assert.equal(movementInterval(), [500,450,400,350,300,250,220,190,160,130][speed - 1]);
+    }
+    assert.equal(score, 18000);
+    assert.equal(snake.length, initialLength + 1);
+    assert.ok(!obstacles.some(([x,y]) => occupies(snake,x,y) || (food[0] === x && food[1] === y)));
     prefs.disableSnakeObstacles = true; updatePreferences(); assert.equal(obstacles.length,0);
     snake = [[0,0]]; queued = vectors.up; moveSnake(); assert.equal(state,'over');
+  `);
+});
+
+test('Cobrinha: configurações iniciais, pausa e corredores em transições de dificuldade', () => {
+  loadGame()(`
+    mode = 'snake';
+    saveStartingSetting('level', 6);
+    saveStartingSetting('speed', 8);
+    reset(); perform('start');
+    addScore(2000);
+    perform('start');
+    assert.equal(state, 'paused');
+    perform('start');
+    assert.equal(level, 7); assert.equal(speed, 10); assert.equal(score, 2000);
+    reset();
+    assert.equal(level, 6); assert.equal(speed, 8); assert.equal(score, 0);
+
+    games.snake.difficulty.obstacles = Array.from({length: 10}, (_, x) => [x,5]);
+    level = 10;
+    obstacles = [];
+    food = [4,1];
+    updateSnakeObstacles();
+    assert.equal(obstacles.length, 9);
+    assert.ok(occupies(snakeReachableCells(obstacles), ...food));
   `);
 });
 

@@ -197,38 +197,61 @@ function drop(quick = false) {
 function occupies(cells, x, y) {
   return cells.some(([cx,cy]) => cx === x && cy === y);
 }
+function snakeReachableCells(walls) {
+  const cellKey = ([x,y]) => y * 10 + x;
+  // The tail can move out of the way on the next non-eating step.
+  const visited = new Set([...walls, ...snake.slice(0,-1), snake[0]].map(cellKey));
+  const reachable = [snake[0]];
+  for (const [x,y] of reachable) {
+    for (const [dx,dy] of Object.values(vectors)) {
+      const next = [x + dx, y + dy];
+      const [nx,ny] = next;
+      const key = cellKey(next);
+      if (nx < 0 || nx >= 10 || ny < 0 || ny >= 20 || visited.has(key)) continue;
+      visited.add(key);
+      reachable.push(next);
+    }
+  }
+  return reachable;
+}
 function updateSnakeObstacles() {
   if (mode !== 'snake') return;
   const config = gameConfig();
   const count = config.difficulty.obstacleCount[level - config.level.min];
-  if (prefs.disableSnakeObstacles) obstacles = [];
-  else {
-    obstacles = config.difficulty.obstacles.slice(0,count)
-      .filter(([x,y]) => !occupies(snake,x,y) && !(food?.[0] === x && food?.[1] === y));
+  const pattern = prefs.disableSnakeObstacles ? [] : config.difficulty.obstacles.slice(0,count);
+  obstacles = obstacles.filter(([x,y]) => occupies(pattern,x,y));
+  for (const cell of pattern) {
+    const [x,y] = cell;
+    if (occupies(obstacles,x,y) || occupies(snake,x,y) || (food?.[0] === x && food?.[1] === y)) continue;
+    const candidate = [...obstacles, cell];
+    if (snakeReachableCells(candidate).length >= snakeReachableCells(obstacles).length - 1) {
+      obstacles = candidate;
+    }
   }
 }
 function placeFood() {
-  const vacant = [];
-  for (let y = 0; y < 20; y++) {
-    for (let x = 0; x < 10; x++) {
-      if (!occupies(snake,x,y) && !occupies(obstacles,x,y)) vacant.push([x,y]);
-    }
-  }
+  const vacant = snakeReachableCells(obstacles).filter(([x,y]) => !occupies(snake,x,y));
   food = vacant[Math.floor(Math.random() * vacant.length)];
-  if (!food) finish(true);
+  if (!food && snake.length + obstacles.length === 200) finish(true);
 }
 function moveSnake() {
   heading = queued;
   const x = snake[0][0] + heading[0], y = snake[0][1] + heading[1];
-  const eating = x === food[0] && y === food[1];
+  const eating = x === food?.[0] && y === food?.[1];
   const body = eating ? snake : snake.slice(0,-1);
   if (x < 0 || x >= 10 || y < 0 || y >= 20 || occupies(body,x,y) || occupies(obstacles,x,y)) {
     finish();
     return;
   }
   snake.unshift([x,y]);
-  if (eating) { earn('food'); feedback(480); placeFood(); }
+  if (eating) {
+    food = undefined;
+    earn('food');
+    feedback(480);
+    updateSnakeObstacles();
+  }
   else snake.pop();
+  if (!food) placeFood();
 }
 function roadCollision() {
   if (!cars.some(car => car.lane === lane && Math.abs(car.y - roadPlayerRow) <= 2)) return;
