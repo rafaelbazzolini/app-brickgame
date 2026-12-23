@@ -223,7 +223,7 @@ aside{display:flex;flex-direction:column;justify-content:space-between;gap:5px;f
   -webkit-touch-callout: none;
 }
 .pad button span { pointer-events: none; }
-#checkUpdate {
+#checkUpdate, #resetRecord, #resetRecordConfirm button {
   min-height: 44px;
   width: 100%;
   color: #252e25;
@@ -232,6 +232,8 @@ aside{display:flex;flex-direction:column;justify-content:space-between;gap:5px;f
   border-radius: 6px;
   font-weight: bold;
 }
+#resetRecord { margin-top: 8px; }
+#resetRecordConfirm button { width: auto; margin-right: 6px; padding: 0 12px; }
 #soundState {
   display: block;
   font: 700 18px/1 Arial, sans-serif;

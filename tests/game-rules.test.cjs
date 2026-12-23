@@ -235,6 +235,25 @@ test('Blocos: segurar para baixo só acelera a peça em que o botão foi pressio
   `);
 });
 
+test('Ajustes: zerar recorde exige confirmação e só afeta o jogo selecionado', () => {
+  const storage = new Map([['brick-records', JSON.stringify({ stack: 100, snake: 200 })]]);
+  loadGame(storage)(`
+    recordSelector.value = 'snake';
+    $('resetRecord').onclick();
+    $('cancelResetRecord').onclick();
+    $('confirmResetRecord').onclick();
+    assert.equal(records.snake, 200);
+    $('resetRecord').onclick();
+    $('confirmResetRecord').onclick();
+    assert.equal(records.snake, undefined);
+    assert.equal(records.stack, 100);
+  `);
+  loadGame(storage)(`
+    assert.equal(records.snake, undefined);
+    assert.equal(records.stack, 100);
+  `);
+});
+
 test('A queda tem o mesmo número de passos a 30, 60 e 120 FPS', () => {
   for (const fps of [30,60,120]) {
     loadGame()(`

@@ -581,16 +581,45 @@ skins.forEach(([name,color],i)=>{
   button.onclick = () => { prefs.skin = i; applySkin(); save('brick-prefs',prefs); };
   $('skins').appendChild(button);
 });
+const recordOptions = Object.entries(games).flatMap(([key,game]) => [
+  [key,game.name], ...game.variations.map(variant => [key + ':' + variant.id, game.name + ' / ' + variant.name]),
+]);
+const recordSelector = $('recordToReset');
+for (const [key,name] of recordOptions) recordSelector.add(new Option(name, key));
+function hideRecordConfirmation() {
+  $('resetRecordConfirm').hidden = true;
+  $('resetRecordStatus').hidden = true;
+}
+recordSelector.onchange = hideRecordConfirmation;
+$('cancelResetRecord').onclick = hideRecordConfirmation;
+$('resetRecord').onclick = () => {
+  const name = recordOptions.find(([key]) => key === recordSelector.value)?.[1];
+  if (!name) return;
+  $('resetRecordStatus').hidden = true;
+  $('resetRecordQuestion').textContent = 'Zerar o recorde de ' + name + '?';
+  $('resetRecordConfirm').hidden = false;
+  $('confirmResetRecord').focus();
+};
+$('confirmResetRecord').onclick = () => {
+  const key = recordSelector.value;
+  if ($('resetRecordConfirm').hidden || !recordOptions.some(([id]) => id === key)) return;
+  delete records[key];
+  save('brick-records', records);
+  hideRecordConfirmation();
+  $('resetRecordStatus').textContent = 'Recorde zerado.';
+  $('resetRecordStatus').hidden = false;
+  $('resetRecord').focus();
+  draw();
+};
 function showTab(tab) {
+  hideRecordConfirmation();
   document.querySelectorAll('[data-tab]').forEach(button => {
     const selected = button.dataset.tab === tab;
     button.setAttribute('aria-pressed', selected);
     $(button.dataset.tab+'Panel').hidden = !selected;
   });
   if (tab === 'scores') {
-    replaceContents($('scoresPanel'), Object.entries(games).flatMap(([key,game]) => [
-      [key,game.name], ...game.variations.map(variant => [key + ":" + variant.id, game.name + " / " + variant.name]),
-    ]).map(([key,name])=>{
+    replaceContents($('scoresPanel'), recordOptions.map(([key,name])=>{
       const row = document.createElement('div');
       row.className = 'record';
       row.textContent = name;
@@ -608,10 +637,12 @@ $('options').onclick = () => {
   updatePreferences();
   $('console').hidden = true;
   $('settings').hidden = false;
+  recordSelector.value = recordKey();
   showTab('options');
   $('back').focus();
 };
 $('back').onclick = () => {
+  hideRecordConfirmation();
   $('settings').hidden = true;
   $('console').hidden = false;
   $('options').focus();
