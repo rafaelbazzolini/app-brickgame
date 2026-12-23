@@ -13,8 +13,9 @@ bash android/build-web.sh "$work/assets"
 javac --release 8 -classpath "$platform" -d "$work/classes" android/MainActivity.java android/WebBundle.java
 "$tools/d8" --min-api 23 --lib "$platform" --output "$work" \
   "$work/classes/com/rafaelbazzolini/brickpocket/"*.class
+"$tools/aapt2" compile --dir android/res -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml \
-  -A "$work/assets" -o "$work/unsigned.apk"
+  -A "$work/assets" -o "$work/unsigned.apk" "$work/resources.zip"
 (cd "$work" && zip -q unsigned.apk classes.dex)
 "$tools/zipalign" -p -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 
