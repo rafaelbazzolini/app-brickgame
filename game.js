@@ -136,7 +136,7 @@ function advanceProgress(event, amount) {
   for (const axis of ['level','speed']) {
     const rule = config.progression[axis];
     const locked = axis === 'level' ? prefs.lock : prefs.lockSpeed;
-    if (locked || rule?.event !== event) continue;
+    if (locked || rule?.event !== event || rule.enabled === false) continue;
     progress[axis] += amount;
     while (progress[axis] >= rule.every) {
       progress[axis] -= rule.every;
@@ -148,7 +148,9 @@ function advanceProgress(event, amount) {
           level = config.level.min;
           advanceProgress('levelCycle', 1);
         }
-      } else if (speed < config.speed.max) speed++;
+      } else {
+        speed = Math.min(config.speed.max, speed + (rule.increment ?? 1));
+      }
     }
   }
 }
@@ -513,7 +515,7 @@ function updatePreferences() {
   document.querySelector('.device').classList.toggle('expanded', prefs.expandDisplay);
   document.body.classList.toggle('plain-background', prefs.plainBackground);
   const config = gameConfig();
-  $('speedHelp').textContent = prefs.lockSpeed || !config.progression.speed
+  $('speedHelp').textContent = prefs.lockSpeed || !config.progression.speed || config.progression.speed.enabled === false
     ? 'A velocidade só muda se você ajustá-la.'
     : mode === 'road'
       ? 'A velocidade sobe ao concluir o nível 10 e voltar ao nível 1.'

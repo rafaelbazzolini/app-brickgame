@@ -8,7 +8,7 @@ const games = {
     scoring: { lines: [0, 100, 300, 700, 1500] },
     evidence: { lines: ['none', 'observed', 'observed', 'estimated', 'estimated'] },
     movement: { intervals: [800,700,600,500,425,350,275,210,150,100], minimum: 100 },
-    progression: {},
+    progression: { speed: { enabled: true, event: 'score', every: 10000, increment: 1 } },
     difficulty: { initialRows: [0,1,1,2,2,3,3,4,4,5], openColumns: 2 },
     variations: [],
   },

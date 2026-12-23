@@ -52,11 +52,37 @@ test('Blocos: tabela por eliminação simultânea, sem multiplicadores nem ponto
     score = 0;
     for (let i = 0; i < 4; i++) clear(1);
     assert.equal(score, 400);
-    score = 9900; level = speed = 1;
+    reset();
+    addScore(9900);
     clear(1); clear(1); clear(1);
     assert.equal(score, 10200);
     assert.equal(level, 1);
-    assert.equal(speed, 1);
+    assert.equal(speed, 2);
+  `);
+});
+
+test('Blocos: SPEED sobe a cada 10.000 pontos, respeitando ajuste inicial, limite e trava', () => {
+  loadGame()(`
+    const boardBefore = grid;
+    addScore(9900); assert.equal(speed, 1);
+    addScore(100); assert.equal(speed, 2);
+    assert.equal(movementInterval(), 700);
+    addScore(500); assert.equal(speed, 2);
+    addScore(9500); assert.equal(speed, 3);
+    assert.equal(grid, boardBefore);
+    assert.equal(level, 1);
+    perform('start'); perform('start'); perform('start');
+    assert.equal(speed, 3);
+    saveStartingSetting('speed', 5);
+    reset(); assert.equal(speed, 5); assert.equal(score, 0);
+    addScore(10000); assert.equal(speed, 6);
+    addScore(90000); assert.equal(speed, 10);
+    reset();
+    prefs.lockSpeed = true;
+    addScore(10000); assert.equal(speed, 5);
+    prefs.lockSpeed = false;
+    games.stack.progression.speed.enabled = false;
+    addScore(10000); assert.equal(speed, 5);
   `);
 });
 
