@@ -1,0 +1,36 @@
+name: Android web updates
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: brick-pocket-web-update
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/game-rules.test.cjs
+      - run: |
+          bash android/build-web.sh dist/web
+          cd dist/web
+          zip -q ../brick-web-v1.zip index.html style.css game.js revision.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            exit 0
+          fi
+          if ! gh release view web-updates >/dev/null 2>&1; then
+            gh release create web-updates --prerelease --latest=false --title "Android game updates" --notes "In-app game files for Brick Pocket."
+          fi
+          gh release upload web-updates dist/brick-web-v1.zip --clobber

@@ -2,23 +2,15 @@
 set -euo pipefail
 
 sdk="${ANDROID_HOME:?Install the Android SDK first}"
-tools="$sdk/build-tools/35.0.0"
+tools="$sdk/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-35.0.0}"
 platform="$sdk/platforms/android-35/android.jar"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/assets" "$work/classes" dist
-cp index.html style.css "$work/assets/"
-npm install --prefix "$work" --no-audit --no-fund --no-save \
-  @babel/core@7.26.10 @babel/cli@7.26.4 @babel/preset-env@7.26.9 core-js@3.40.0 esbuild@0.25.1
-cp android/babel.config.json game.js "$work/"
-(
-  cd "$work"
-  ./node_modules/.bin/babel game.js -o compatible.js
-  ./node_modules/.bin/esbuild compatible.js --bundle --target=chrome44 --outfile=assets/game.js
-)
+bash android/build-web.sh "$work/assets"
 
-javac --release 8 -classpath "$platform" -d "$work/classes" android/MainActivity.java
+javac --release 8 -classpath "$platform" -d "$work/classes" android/MainActivity.java android/WebBundle.java
 "$tools/d8" --min-api 23 --lib "$platform" --output "$work" \
   "$work/classes/com/rafaelbazzolini/brickpocket/"*.class
 "$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml \

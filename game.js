@@ -8,14 +8,13 @@ function save(key, value) {
 }
 
 const savedPrefs = read('brick-prefs', {});
-const prefs = { sound: false, showTimer: true, expandDisplay: false, vibrate: true, quick: true, lock: false, lockSpeed: false, disableSnakeObstacles: false, skin: 0, ...savedPrefs };
-const togglePreferences = ['sound','vibrate','quick','lock','lockSpeed','showTimer','expandDisplay','disableSnakeObstacles'];
-const maxSetting = 10;
-for (const key of ['startLevel','startSpeed']) {
-  const offset = savedPrefs.zeroBased ? 0 : 1;
-  prefs[key] = Math.max(0, Math.min(maxSetting, (Number(savedPrefs[key]) || 0) - offset));
-}
+const prefs = { sound: false, showTimer: true, expandDisplay: false, plainBackground: false, vibrate: true, quick: true, lock: false, lockSpeed: false, disableSnakeObstacles: false, skin: 0, ...savedPrefs };
+const togglePreferences = ['sound','vibrate','quick','lock','lockSpeed','showTimer','expandDisplay','plainBackground','disableSnakeObstacles'];
+const oldSettingOffset = savedPrefs.zeroBased ? 0 : 1;
+prefs.startLevel = Number(savedPrefs.startLevel) - oldSettingOffset;
+prefs.startSpeed = Number(savedPrefs.startSpeed) - oldSettingOffset;
 prefs.zeroBased = true;
+prefs.gameSettings = savedPrefs.gameSettings ?? {};
 const records = read('brick-records', {});
 const shapes = [
   [[0,0],[1,0],[2,0],[3,0]], [[0,0],[1,0],[0,1],[1,1]],
@@ -23,14 +22,11 @@ const shapes = [
   [[0,0],[1,0],[2,0],[2,1]], [[0,0],[1,0],[1,1],[2,1]],
   [[1,0],[2,0],[0,1],[1,1]],
 ];
-const names = { stack: 'Blocos', snake: 'Cobrinha', road: 'Corrida', breaker: 'Quebra-tijolos', duel: 'Tênis de mesa' };
 const vectors = { up: [0,-1], down: [0,1], left: [-1,0], right: [1,0] };
 const roadCar = [[0,0],[-1,1],[0,1],[1,1],[0,2],[-1,3],[1,3]];
 const roadPlayerRow = 16;
-const roadStageDuration = 12000;
-const roadStagePoints = 80;
-let mode = 'stack', state, score, level, progress, elapsed, debt;
-let speed, stage;
+let mode = 'stack', state, score, level, speed, elapsed, debt;
+let progress, nextCarAt;
 let grid, piece, upcoming, snake, heading, queued, food, obstacles, lane, cars, distance;
 let paddle, opponent, ball, bricks, lives, playerLives, opponentLives, roundPoints, roadBoost;
 let audio;
@@ -57,13 +53,43 @@ function feedback(frequency = 300) {
   beep(frequency).catch(() => {});
   if (prefs.vibrate) navigator.vibrate?.(14);
 }
+function gameConfig(id = mode) {
+  const game = games[id];
+  const selected = game.variations.find(variant => variant.id === prefs.gameSettings[id]?.variation);
+  return selected ? { ...game, ...selected.rules } : game;
+}
+function recordKey(id = mode) {
+  const variation = games[id].variations.find(item => item.id === prefs.gameSettings[id]?.variation);
+  return variation ? id + ':' + variation.id : id;
+}
+function settingValue(value, range) {
+  return Number.isFinite(value) ? Math.max(range.min, Math.min(range.max, Math.round(value))) : range.initial;
+}
+function startingSetting(axis) {
+  const legacy = axis === 'level' ? prefs.startLevel : prefs.startSpeed;
+  return settingValue(prefs.gameSettings[mode]?.[axis] ?? legacy, gameConfig()[axis]);
+}
+function saveStartingSetting(axis, value) {
+  const settings = prefs.gameSettings[mode] ?? (prefs.gameSettings[mode] = {});
+  settings[axis] = settingValue(value, gameConfig()[axis]);
+}
+
 function reset() {
   state = 'ready';
-  score = progress = elapsed = debt = 0;
-  level = Math.max(settingMinimum(), prefs.startLevel);
-  speed = Math.max(settingMinimum(), prefs.startSpeed);
-  stage = level - settingMinimum();
+  score = elapsed = debt = 0;
+  progress = { level: 0, speed: 0 };
+  level = startingSetting('level');
+  speed = startingSetting('speed');
   grid = Array.from({length:20}, () => Array(10).fill(0));
+  if (mode === 'stack') {
+    const difficulty = gameConfig().difficulty;
+    const rows = difficulty.initialRows[level - gameConfig().level.min];
+    const gap = Math.floor(Math.random() * (11 - difficulty.openColumns));
+    for (let y = grid.length - rows; y < grid.length; y++) {
+      grid[y].fill(1);
+      grid[y].fill(0, gap, gap + difficulty.openColumns);
+    }
+  }
   upcoming = randomShape();
   spawn();
   snake = [[4,10],[4,11],[4,12]];
@@ -75,11 +101,13 @@ function reset() {
   lane = 0;
   cars = [{lane: 1, y: 0}, {lane: 1, y: 9}];
   distance = 0;
+  nextCarAt = games.road.difficulty.spawnEvery[level - games.road.level.min];
   roadBoost = 0;
-  lives = 5;
-  playerLives = opponentLives = 4;
+  lives = gameConfig().difficulty.lives ?? 0;
+  playerLives = opponentLives = gameConfig().difficulty.reserves ?? 0;
   roundPoints = 0;
-  bricks = Array.from({length:32}, (_,i) => [i%8+1, Math.floor(i/8)+2]);
+  const wallRows = mode === "breaker" ? gameConfig().difficulty.wallRows[level - gameConfig().level.min] : 0;
+  bricks = Array.from({length:wallRows * 8}, (_,i) => [i%8+1, Math.floor(i/8)+2]);
   resetBall();
   draw();
 }
@@ -103,52 +131,49 @@ function spawn() {
 function fits(cells, x, y) {
   return cells.every(([dx,dy]) => x+dx >= 0 && x+dx < 10 && y+dy >= 0 && y+dy < 20 && !grid[y+dy][x+dx]);
 }
-function settingMinimum() { return mode === 'road' ? 1 : 0; }
-function earn(points) {
-  const levelFactor = level - settingMinimum() + 1;
-  const speedFactor = mode === 'duel' ? 1 : speed - settingMinimum() + 1;
-  const scored = mode === 'snake' ? points : points * levelFactor * speedFactor;
-  addScore(scored);
-  if (mode === 'duel') {
-    roundPoints += scored;
-    return;
-  }
-  const threshold = {stack: 200, snake: 25, breaker: 80}[mode];
-  progress += points;
-  while (progress >= threshold) {
-    progress -= threshold;
-    advanceStage();
+function advanceProgress(event, amount) {
+  const config = gameConfig();
+  for (const axis of ['level','speed']) {
+    const rule = config.progression[axis];
+    const locked = axis === 'level' ? prefs.lock : prefs.lockSpeed;
+    if (locked || rule?.event !== event) continue;
+    progress[axis] += amount;
+    while (progress[axis] >= rule.every) {
+      progress[axis] -= rule.every;
+      if (axis === 'level') {
+        if (level < config.level.max) {
+          level++;
+          updateSnakeObstacles();
+        } else if (rule.wrap) {
+          level = config.level.min;
+          advanceProgress('levelCycle', 1);
+        }
+      } else if (speed < config.speed.max) speed++;
+    }
   }
 }
-function advanceStage() {
-  if (mode === 'road') {
-    if (prefs.lock) return;
-    if (level < maxSetting) level++;
-    else {
-      level = 1;
-      if (!prefs.lockSpeed) speed = Math.min(maxSetting, speed + 1);
-    }
-    return;
-  }
-  stage++;
-  if (!prefs.lock) {
-    level = Math.min(maxSetting, level + 1);
-    updateSnakeObstacles();
-  }
-  if (!prefs.lockSpeed && stage > 1) speed = Math.min(maxSetting, speed + 1);
+function earn(event, amount = 1) {
+  const rules = gameConfig().scoring;
+  const base = event === 'lines' ? rules.lines[amount] : rules[event] * amount;
+  const points = base * (rules.levelMultiplier ? level : 1) * (rules.speedMultiplier ? speed : 1);
+  addScore(points);
+  if (mode === 'duel') roundPoints += points;
+  advanceProgress(event, amount);
 }
 function addScore(points) {
   score += points;
-  if (score > (records[mode] ?? 0)) {
-    records[mode] = score;
+  const key = recordKey();
+  if (score > (records[key] ?? 0)) {
+    records[key] = score;
     save('brick-records', records);
   }
+  advanceProgress('score', points);
 }
 function winDuelRound() {
-  addScore(Math.round(roundPoints * 0.20));
+  addScore(Math.round(roundPoints * gameConfig().scoring.roundBonus));
   roundPoints = 0;
-  advanceStage();
-  playerLives = opponentLives = 4;
+  advanceProgress('round', 1);
+  playerLives = opponentLives = gameConfig().difficulty.reserves;
   resetBall();
   feedback(660);
 }
@@ -163,8 +188,7 @@ function drop(quick = false) {
   grid = grid.filter(row => !row.every(Boolean));
   const cleared = 20 - grid.length;
   for (let i = 0; i < cleared; i++) grid.unshift(Array(10).fill(0));
-  earn([0,40,100,180,300][cleared]);
-  if (cleared) feedback(520);
+  if (cleared) { earn('lines', cleared); feedback(520); }
   spawn();
   if (!fits(piece.cells, piece.x, piece.y)) finish();
 }
@@ -173,9 +197,11 @@ function occupies(cells, x, y) {
 }
 function updateSnakeObstacles() {
   if (mode !== 'snake') return;
-  if (level === 0 || prefs.disableSnakeObstacles) obstacles = [];
-  else if (!obstacles.length) {
-    obstacles = [[2,4],[3,4],[4,4],[4,15],[5,15],[6,15]]
+  const config = gameConfig();
+  const count = config.difficulty.obstacleCount[level - config.level.min];
+  if (prefs.disableSnakeObstacles) obstacles = [];
+  else {
+    obstacles = config.difficulty.obstacles.slice(0,count)
       .filter(([x,y]) => !occupies(snake,x,y) && !(food?.[0] === x && food?.[1] === y));
   }
 }
@@ -199,7 +225,7 @@ function moveSnake() {
     return;
   }
   snake.unshift([x,y]);
-  if (eating) { earn(5); feedback(480); placeFood(); }
+  if (eating) { earn('food'); feedback(480); placeFood(); }
   else snake.pop();
 }
 function roadCollision() {
@@ -212,12 +238,17 @@ function roadCollision() {
   }
 }
 function moveRoad() {
-  cars.forEach(car => car.y++);
+  const passed = cars.filter(car => ++car.y === 20).length;
+  cars = cars.filter(car => car.y < 20);
+  if (passed) earn('overtake', passed);
   roadCollision();
   if (state !== 'playing') return;
-  cars = cars.filter(car => car.y < 20);
+  const config = gameConfig();
   distance++;
-  if (distance % 9 === 0) cars.push({lane: Math.floor(Math.random()*2), y: -3});
+  if (distance >= nextCarAt) {
+    cars.push({lane: Math.floor(Math.random() * config.difficulty.laneCount), y: -3});
+    nextCarAt = distance + config.difficulty.spawnEvery[level - config.level.min];
+  }
   roadBoost -= Math.sign(roadBoost);
 }
 
@@ -225,12 +256,15 @@ function resetBall() {
   paddle = opponent = 3;
   ball = {x: 4, y: playerPaddleRow() - 1, dx: 1, dy: -1, ticks: 0, served: false};
 }
-function paddleWidth() { return mode === 'duel' ? 4 : 3; }
+function paddleWidth() {
+  if (mode === 'duel') return 4;
+  return mode === 'breaker' && level >= gameConfig().difficulty.narrowPaddleAt ? 2 : 3;
+}
 function playerPaddleRow() { return mode === 'duel' ? 18 : 19; }
 function moveBall() {
   if (!ball.served) return;
   ball.ticks++;
-  if (mode === 'duel' && ball.y < 12 && ball.ticks % 3 === 0) {
+  if (mode === 'duel' && ball.y < 12 && ball.ticks % gameConfig().difficulty.opponentEvery[level - gameConfig().level.min] === 0) {
     opponent = Math.max(0, Math.min(10 - paddleWidth(), opponent + Math.sign(ball.x - opponent - 1.5)));
   }
   if (ball.x + ball.dx < 0 || ball.x + ball.dx > 9) ball.dx *= -1;
@@ -239,13 +273,13 @@ function moveBall() {
   const hit = bricks.findIndex(([bx,by]) => bx === x && by === y);
   if (mode === 'breaker' && hit !== -1) {
     bricks.splice(hit,1);
-    earn(10);
+    earn('brick');
     if (!bricks.length) { finish(true); return; }
     ball.dy *= -1;
   } else if (ball.dy > 0 && y === playerPaddleRow() && x >= paddle && x < paddle+paddleWidth()) {
     ball.dx = x === paddle ? -1 : x === paddle+paddleWidth()-1 ? 1 : ball.dx;
     ball.dy = -1;
-    if (mode === 'duel') earn(10);
+    if (mode === 'duel') earn('return');
   } else if (mode === 'duel' && ball.dy < 0 && y === 1 && x >= opponent && x < opponent+paddleWidth()) {
     ball.dy = 1;
   } else if (mode === 'breaker' && y < 0) {
@@ -297,11 +331,16 @@ function lcdNumber(id, value) {
     for (const segment of digitSegments[char] ?? '') {
       const bar = document.createElement('i');
       bar.className = 'seg s' + segment;
-    digit.appendChild(bar);
+      digit.appendChild(bar);
     }
     return digit;
   }));
 }
+function drawTimer() {
+  const seconds = Math.floor(elapsed/1000);
+  lcdNumber('time', [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':'));
+}
+
 function draw() {
   board.clearRect(0,0,200,400);
   for (let y=0;y<20;y++) for (let x=0;x<10;x++) cell(board,x,y,mode==='stack' && grid[y][x]);
@@ -337,9 +376,8 @@ function draw() {
       if (mode === 'duel') cell(board,opponent+dx,1,true);
     }
     if (mode === 'breaker') bricks.forEach(([x,y]) => cell(board,x,y,true));
-    cell(board,ball.served ? ball.x : paddle+1,ball.y,true);
+    cell(board,ball.served ? ball.x : paddle + Math.floor((paddleWidth() - 1) / 2),ball.y,true);
   }
-  $('console').classList.toggle('racing', mode === 'road');
   $('lifeGrid').hidden = mode === 'stack';
   if (!$('lifeGrid').hidden) {
     const topLives = mode === 'duel' ? opponentLives : mode === 'snake' ? 0 : Math.max(0,lives-1);
@@ -357,6 +395,7 @@ function draw() {
   $('preview').hidden = mode !== 'stack';
   const displayedScore = mode === 'road' ? score % 1000000 : score;
   lcdNumber('score', String(displayedScore).padStart(6,'0'));
+  lcdNumber('highScore', String(records[recordKey()] ?? 0).padStart(6,'0'));
   lcdNumber('level', String(level).padStart(2,'0'));
   lcdNumber('speed', String(speed).padStart(2,'0'));
   $('speedLocked').hidden = !prefs.lockSpeed;
@@ -364,14 +403,12 @@ function draw() {
   $('soundState').hidden = !prefs.sound;
   $('time').hidden = !prefs.showTimer;
   $('pauseState').hidden = state !== 'paused';
-  const seconds = Math.floor(elapsed/1000);
-  lcdNumber('time', [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':'));
+  if (prefs.showTimer) drawTimer();
   const selecting = ['ready','over','won'].includes(state);
-  const title = names[mode].toUpperCase();
-  const gameNumber = String(Object.keys(names).indexOf(mode) + 1).padStart(2,'0');
+  const title = games[mode].name.toUpperCase();
   $('gameSelection').hidden = state !== 'ready';
   if (state === 'ready') {
-    $('gameNumber').textContent = gameNumber;
+    $('gameNumber').textContent = games[mode].letter;
     $('gameTitle').textContent = title;
   }
   $('overlay').textContent = {
@@ -386,16 +423,20 @@ function draw() {
 }
 function perform(action) {
   const selecting = ['ready','over','won'].includes(state);
-  if (selecting && (action === 'rotate' || action === 'down')) {
-    const modes = Object.keys(names);
-    mode = modes[(modes.indexOf(mode) + 1) % modes.length];
+  if (selecting && ['rotate','down','up'].includes(action)) {
+    const modes = Object.keys(games);
+    const direction = action === 'up' ? -1 : 1;
+    mode = modes[(modes.indexOf(mode) + direction + modes.length) % modes.length];
     reset();
+    syncSelectors();
     return;
   }
   if (state === 'ready' && (action === 'left' || action === 'right')) {
-    const min = settingMinimum();
-    if (action === 'right') prefs.startLevel = level === maxSetting ? min : level + 1;
-    else speed = prefs.startSpeed = speed === maxSetting ? min : speed + 1;
+    const axis = action === 'right' ? 'level' : 'speed';
+    const range = gameConfig()[axis];
+    const current = startingSetting(axis);
+    saveStartingSetting(axis, current === range.max ? range.min : current + 1);
+    reset();
     updatePreferences();
     return;
   }
@@ -407,6 +448,7 @@ function perform(action) {
   else if (action === 'start') {
     if (state === 'over' || state === 'won') reset();
     state = state === 'playing' ? 'paused' : 'playing';
+    last = performance.now();
     feedback();
   } else if (state === 'playing') {
     if (mode === 'stack') {
@@ -428,52 +470,59 @@ function perform(action) {
       if (direction && direction[0]*heading[0]+direction[1]*heading[1] !== -1) queued = direction;
     } else if (mode === 'road') {
       if (action === 'left' || action === 'right') {
-        lane = Math.max(0,Math.min(1,lane+vectors[action][0]));
+        lane = Math.max(0,Math.min(gameConfig().difficulty.laneCount - 1,lane+vectors[action][0]));
         roadCollision();
-      } else if (action === 'up' || action === 'rotate') roadBoost = 4;
-      else if (action === 'down') roadBoost = -4;
+      } else if (action === 'up' || action === 'rotate') roadBoost = gameConfig().difficulty.boostSteps;
+      else if (action === 'down') roadBoost = -gameConfig().difficulty.boostSteps;
     } else if (action === 'left' || action === 'right') {
       paddle = Math.max(0,Math.min(10-paddleWidth(),paddle+vectors[action][0]));
     } else if (action === 'rotate' && !ball.served) {
-      ball.x = paddle+1;
+      ball.x = paddle + Math.floor((paddleWidth() - 1) / 2);
       ball.served = true;
     }
   }
   draw();
 }
 
-function setCurrentLevel(value) {
-  value = Math.max(settingMinimum(), value);
-  if (level === value) return;
-  level = value;
-  updateSnakeObstacles();
-  progress = 0;
-  debt = 0;
+function syncRange(id, range, value) {
+  const select = $(id);
+  const limits = range.min + ':' + range.max;
+  if (select.dataset.limits !== limits) {
+    select.textContent = '';
+    for (let n = range.min; n <= range.max; n++) select.add(new Option(n,n));
+    select.dataset.limits = limits;
+  }
+  select.value = value;
 }
-
+function syncSelectors() {
+  const config = gameConfig();
+  syncRange('startLevel', config.level, startingSetting('level'));
+  syncRange('startSpeed', config.speed, startingSetting('speed'));
+  syncRange('currentLevel', config.level, level);
+  const variants = games[mode].variations;
+  $('menuVariationRow').hidden = state !== 'ready' || !variants.length;
+  const select = $('menuVariation');
+  select.textContent = '';
+  select.add(new Option('Classic', ''));
+  variants.forEach(variant => select.add(new Option(variant.name, variant.id)));
+  select.value = prefs.gameSettings[mode]?.variation ?? '';
+}
 function updatePreferences() {
   save('brick-prefs',prefs);
   for (const key of togglePreferences) $(key).checked = prefs[key];
   document.querySelector('.device').classList.toggle('expanded', prefs.expandDisplay);
-  const min = settingMinimum();
-  for (const id of ['startLevel','startSpeed','currentLevel']) {
-    $(id).options[0].hidden = $(id).options[0].disabled = min === 1;
-  }
-  $('startLevel').value = Math.max(min, prefs.startLevel);
-  $('startSpeed').value = Math.max(min, prefs.startSpeed);
-  $('speedHelp').textContent = prefs.lockSpeed
+  document.body.classList.toggle('plain-background', prefs.plainBackground);
+  const config = gameConfig();
+  $('speedHelp').textContent = prefs.lockSpeed || !config.progression.speed
     ? 'Speed stays fixed until you change it.'
     : mode === 'road'
       ? 'Speed increases after completing level 10 and returning to level 1.'
-      : 'Speed increases as you play, even if the level is locked.';
-  $('levelHelp').textContent = prefs.lock
+      : 'Speed advances independently as you play.';
+  $('levelHelp').textContent = prefs.lock || !config.progression.level
     ? 'Level stays fixed. Change it here while paused.'
     : 'Level increases as you play. Change it here while paused.';
-  if (state === 'ready') {
-    level = Math.max(min, prefs.startLevel);
-    stage = level - min;
-  }
   updateSnakeObstacles();
+  syncSelectors();
   draw();
 }
 
@@ -484,25 +533,32 @@ for (const key of togglePreferences) {
     if (key === 'sound' && prefs.sound) feedback();
   };
 }
-for (let n=0;n<=maxSetting;n++) {
-  $('startLevel').add(new Option(n,n));
-  $('startSpeed').add(new Option(n,n));
-  $('currentLevel').add(new Option(n,n));
+for (const [id, axis] of Object.entries({
+  startLevel: 'level', startSpeed: 'speed',
+})) {
+  $(id).onchange = () => {
+    const value = Number($(id).value);
+    saveStartingSetting(axis, value);
+    if (state === 'ready') reset();
+    else if (axis === 'speed') {
+      speed = startingSetting('speed');
+      debt = 0;
+    }
+    updatePreferences();
+  };
 }
-$('startSpeed').onchange = () => {
-  prefs.startSpeed = Math.max(settingMinimum(), Number($('startSpeed').value));
-  speed = prefs.startSpeed;
-  debt = 0;
-  updatePreferences();
-};
-$('startLevel').onchange = () => {
-  prefs.startLevel = Math.max(settingMinimum(), Number($('startLevel').value));
-  updatePreferences();
-};
 $('currentLevel').onchange = () => {
   if (state !== 'paused') return;
-  setCurrentLevel(Number($('currentLevel').value));
+  level = settingValue(Number($('currentLevel').value), gameConfig().level);
+  progress.level = 0;
+  updateSnakeObstacles();
   draw();
+};
+$('menuVariation').onchange = () => {
+  const settings = prefs.gameSettings[mode] ?? (prefs.gameSettings[mode] = {});
+  settings.variation = $('menuVariation').value;
+  reset();
+  updatePreferences();
 };
 const skins = [
   ['Graphite','#55505d','#33303a'],['Blue','#336595','#203952'],
@@ -530,7 +586,9 @@ function showTab(tab) {
     $(button.dataset.tab+'Panel').hidden = !selected;
   });
   if (tab === 'scores') {
-    replaceContents($('scoresPanel'), Object.entries(names).map(([key,name])=>{
+    replaceContents($('scoresPanel'), Object.entries(games).flatMap(([key,game]) => [
+      [key,game.name], ...game.variations.map(variant => [key + ":" + variant.id, game.name + " / " + variant.name]),
+    ]).map(([key,name])=>{
       const row = document.createElement('div');
       row.className = 'record';
       row.textContent = name;
@@ -557,6 +615,11 @@ $('back').onclick = () => {
   $('options').focus();
 };
 document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>showTab(button.dataset.tab));
+document.querySelector('.controls').addEventListener('contextmenu', event => event.preventDefault());
+if (window.BrickUpdates) {
+  $('checkUpdate').hidden = false;
+  $('checkUpdate').onclick = () => window.BrickUpdates.check();
+}
 const repeatableActions = ['up','down','left','right','rotate'];
 const heldControls = new Map();
 function releaseControl(id) {
@@ -618,7 +681,7 @@ document.addEventListener('keydown', event=>{
     if (event.key === 'Escape') $('back').click();
     return;
   }
-  if (event.target.closest('select,input') && event.key !== 'Enter') return;
+  if (event.target.closest('select,input')) return;
   const action = {ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',' ':'rotate',Enter:'start',Escape:'start'}[event.key];
   if (!action || (event.key === 'Escape' && state !== 'playing')) return;
   event.preventDefault();
@@ -634,36 +697,38 @@ document.addEventListener('visibilitychange',()=>{
   if (state === 'playing') { state = 'paused'; draw(); }
 });
 let last = performance.now();
+function movementInterval() {
+  const config = gameConfig();
+  const index = speed - config.speed.min;
+  const curve = config.movement;
+  const interval = curve.intervals?.[index] ?? curve.initial - index * curve.step;
+  const modifier = mode === 'road' ? roadBoost > 0 ? curve.boost : roadBoost < 0 ? curve.brake : 1 : 1;
+  return Math.max(curve.minimum, interval * modifier);
+}
 function animate(now) {
+  const delta = Math.max(0, now - last);
+  last = now;
   if (state === 'playing') {
-    const delta = Math.min(100,now-last);
+    const previousSecond = Math.floor(elapsed / 1000);
+    const previousLevel = level;
+    const previousSpeed = speed;
+    let moved = false;
     elapsed += delta;
-    debt += delta;
-    const interval = {
-      stack: 780,
-      snake: 400,
-      road: roadBoost > 0 ? 195 : roadBoost < 0 ? 470 : 310,
-      breaker: 190,
-      duel: 210,
-    }[mode] / (1 + (speed - settingMinimum()) * 0.28);
-    if (debt >= interval) {
+    debt += Math.min(500, delta);
+    advanceProgress('time', delta);
+    let interval = movementInterval();
+    while (state === 'playing' && debt >= interval) {
+      moved = true;
       debt -= interval;
       if (mode === 'stack') drop();
       else if (mode === 'snake') moveSnake();
       else if (mode === 'road') moveRoad();
       else moveBall();
+      interval = movementInterval();
     }
-    if (mode === 'road' && state === 'playing') {
-      progress += delta;
-      if (progress >= roadStageDuration) {
-        progress -= roadStageDuration;
-        addScore(roadStagePoints * level * speed);
-        advanceStage();
-      }
-    }
-    draw();
+    if (moved || level !== previousLevel || speed !== previousSpeed) draw();
+    else if (prefs.showTimer && Math.floor(elapsed / 1000) !== previousSecond) drawTimer();
   }
-  last = now;
   requestAnimationFrame(animate);
 }
 reset();

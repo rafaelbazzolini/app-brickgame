@@ -6,16 +6,27 @@
 <meta name="theme-color" content="#12151b">
 <title>Brick Pocket</title>
 <link rel="stylesheet" href="style.css">
+<script src="game-config.js" defer></script>
 <script src="game.js" defer></script>
 </head>
 <body>
 <main class="device">
-<header><strong>BRICK<span> / </span>POCKET</strong><small>5 IN 1</small></header>
+<header>
+<div class="brand"><strong>BRICK<span> / </span>POCKET</strong><small>5 IN 1</small></div>
+<button id="options" type="button" aria-label="Options"><span aria-hidden="true">⚙︎</span></button>
+</header>
 <section id="console">
 <div class="frame"><div class="lcd">
-<div class="playfield"><canvas id="board" width="200" height="400" aria-label="LCD playfield"></canvas><div id="overlay"></div><div id="gameSelection"><span id="gameNumber"></span><span id="gameTitle"></span></div></div>
+<div class="playfield">
+<canvas id="board" width="200" height="400" aria-label="LCD playfield and game preview"></canvas>
+<div id="overlay"></div>
+<div id="gameSelection" role="status"><div class="game-heading"><span id="gameNumber"></span><span id="gameTitle" lang="pt-BR"></span></div></div>
+</div>
 <aside>
-<div class="lcd-score"><output id="score">000000</output><span>SCORE</span></div>
+<div class="lcd-score">
+<output id="score">000000</output><span>SCORE</span>
+<div class="lcd-record"><output id="highScore">000000</output><span>HI-SCORE</span></div>
+</div>
 <div class="lcd-settings">
 <div><div class="lcd-reading"><output id="speed">01</output><span class="lcd-lock" id="speedLocked" role="img" aria-label="Speed locked" hidden></span></div>SPEED</div>
 <div><div class="lcd-reading"><output id="level">01</output><span class="lcd-lock" id="locked" role="img" aria-label="Level locked" hidden></span></div>LEVEL</div>
@@ -26,7 +37,7 @@
 </div>
 <div class="lcd-footer">
 <div id="pauseState" role="status" hidden>PAUSE</div>
-<div class="status"><span id="soundState" role="img" aria-label="Sound on" hidden>♪</span><output id="time">00:00</output></div>
+<div class="status"><span id="soundState" role="img" aria-label="Sound on" hidden><i aria-hidden="true"></i></span><output id="time">00:00</output></div>
 </div>
 </aside>
 </div></div>
@@ -43,7 +54,6 @@
 <button data-action="start">Start<span>Pause</span></button>
 <button data-action="reset">Reset</button>
 <button data-action="sound" aria-pressed="false">Sound</button>
-<button id="options">Option</button>
 </div>
 <button class="rotate" data-action="rotate" aria-label="Next game"></button>
 <div class="label">ROTATE<b>DIRECTION</b></div>
@@ -53,16 +63,19 @@
 <section id="settings" hidden>
 <nav aria-label="Menu"><button id="back" >Back</button><button data-tab="options" aria-pressed="true">Options</button><button data-tab="scores" aria-pressed="false" >Scores</button><button data-tab="about" aria-pressed="false" >About</button></nav>
 <div id="optionsPanel">
+<button id="checkUpdate" type="button" hidden>Check for updates</button>
 <label >Sound <input type="checkbox" id="sound"></label>
 <label>Vibration <input type="checkbox" id="vibrate"></label>
 <label>Quick drop <input type="checkbox" id="quick"></label>
 <label>Lock level <input type="checkbox" id="lock"></label>
 <label>Starting level <select id="startLevel"></select></label>
+<label id="menuVariationRow" hidden>MODE <select id="menuVariation"></select></label>
 <label>Speed <select id="startSpeed"></select></label>
 <label>Lock speed <input type="checkbox" id="lockSpeed" aria-describedby="speedHelp"></label>
 <p id="speedHelp"></p>
 <label>Show timer <input type="checkbox" id="showTimer"></label>
 <label>Expand display <input type="checkbox" id="expandDisplay"></label>
+<label>Plain black background <input type="checkbox" id="plainBackground"></label>
 <label>Disable snake obstacles <input type="checkbox" id="disableSnakeObstacles"></label>
 <label id="currentLevelRow" hidden>Current game level <select id="currentLevel"></select></label>
 <p id="levelHelp"></p>
